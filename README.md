@@ -33,7 +33,7 @@ CNN over pixels, the pipeline runs a tiny MLP over color statistics:
    be seeded by vividly saturated warm pixels, then grows through duller
    ones — and classifies each region with the TensorFlow Lite
    interpreter. A region is framed only when one species holds a clear
-   plurality (≥45%) of the probability mass; その他 regions and toss-ups
+   plurality (≥45%, tunable with `-minprob`) of the probability mass; その他 regions and toss-ups
    are dropped, and if nothing passes the bar the best guess is reported
    with a `?` instead of being silently discarded.
 

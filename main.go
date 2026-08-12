@@ -76,14 +76,14 @@ func classify(interpreter *tflite.Interpreter, img image.Image) (label int, prob
 
 // judge classifies one region and sorts it into one of three buckets:
 // confident crab (one species holds a clear plurality), uncertain crab
-// (a species leads but weakly), or not a crab. The 45% bar is tuned so
-// that dull brown crabs which split their probability with その他 still
-// pass, while every face region observed so far (≤40% for a species, or
-// その他-led) stays out.
-func judge(interpreter *tflite.Interpreter, img image.Image, rc image.Rectangle) (r result, confident bool) {
+// (a species leads but weakly), or not a crab. The default 45% bar is
+// tuned so that dull brown crabs which split their probability with
+// その他 still pass, while every face region observed so far (≤40% for a
+// species, or その他-led) stays out.
+func judge(interpreter *tflite.Interpreter, img image.Image, rc image.Rectangle, minProb float64) (r result, confident bool) {
 	label, prob := classify(interpreter, img)
 	return result{rc: rc, label: label, prob: prob},
-		label != other && prob >= 0.45
+		label != other && float64(prob) >= minProb
 }
 
 // a classified region of one photo
@@ -203,7 +203,8 @@ func main() {
 	modelPath := flag.String("model", "kani_model.tflite", "path to model file")
 	whole := flag.Bool("whole", false, "classify the whole image, no region detection")
 	box := flag.Bool("box", false, "also write <image>_box.jpg with detected regions framed (green = 松葉ガニ, blue = ベニズワイガニ)")
-	verbose := flag.Bool("v", false, "also list dropped regions (その他 and below-majority) with their probabilities")
+	verbose := flag.Bool("v", false, "also list dropped regions (その他 and below-threshold) with their probabilities")
+	minProb := flag.Float64("minprob", 0.45, "minimum probability a species needs for a region to count as a crab")
 	flag.Parse()
 	if flag.NArg() == 0 {
 		fmt.Fprintln(os.Stderr, "usage: go-kani-tflite [-model kani_model.tflite] [-whole] [-box] image.jpg ...")
@@ -237,7 +238,7 @@ func main() {
 		rects := feature.Segments(img)
 		var results []result
 		if *whole || !ok || len(rects) == 0 {
-			r, confident := judge(interpreter, img, img.Bounds())
+			r, confident := judge(interpreter, img, img.Bounds(), *minProb)
 			switch {
 			case confident:
 				fmt.Printf("%s: %s (%.1f%%)\n", path, names[r.label], r.prob*100)
@@ -251,7 +252,7 @@ func main() {
 			var uncertain []result
 			skipped := 0
 			for _, rc := range rects {
-				r, confident := judge(interpreter, sub.SubImage(rc), rc)
+				r, confident := judge(interpreter, sub.SubImage(rc), rc, *minProb)
 				if *verbose && !confident {
 					fmt.Printf("  dropped (%d,%d)-(%d,%d): %s (%.1f%%)\n",
 						rc.Min.X, rc.Min.Y, rc.Max.X, rc.Max.Y, names[r.label], r.prob*100)
