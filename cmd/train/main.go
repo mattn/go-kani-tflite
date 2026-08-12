@@ -1,32 +1,42 @@
-// Command train synthesizes crab images, trains the classifier on their
-// color features with a hand-written backprop/Adam loop (no TensorFlow, no
-// C), and writes the result as a TensorFlow Lite flatbuffer.
+// Command train trains the crab classifier on real photos (data/matsuba,
+// data/benizuwai) with a hand-written backprop/Adam loop — no TensorFlow,
+// no C — and writes the result as a TensorFlow Lite flatbuffer.
+//
+// Each photo is expanded into many random crops with color jitter, and the
+// feature vector of every crop is computed by the same feature.Extract code
+// that inference uses. Because the dataset is only a dozen photos, accuracy
+// is reported with leave-one-photo-out cross-validation: for every photo, a
+// model is trained from scratch on all the others and must classify the
+// held-out photo it has never seen.
 package main
 
 import (
 	"encoding/binary"
 	"flag"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"log"
 	"math"
 	"math/rand"
 	"os"
+	"path/filepath"
+	"sort"
 	"time"
 
 	flatbuffers "github.com/google/flatbuffers/go"
 
 	"github.com/mattn/go-kani-tflite/feature"
-	"github.com/mattn/go-kani-tflite/synth"
 )
 
 const (
 	inputs  = feature.Dim
 	hidden  = 16
-	classes = synth.Classes
+	classes = 2
 
-	trainPerClass = 2000
-	testPerClass  = 500
-	epochs        = 100
+	cropsPerClass = 320 // random crops per class, split across its photos
+	epochs        = 300
 	batchSize     = 64
 
 	// Adam (Keras defaults)
@@ -35,6 +45,104 @@ const (
 	beta2   = 0.999
 	epsilon = 1e-7
 )
+
+var (
+	labels = [classes]string{"松葉ガニ", "ベニズワイガニ"}
+	dirs   = [classes]string{"data/matsuba", "data/benizuwai"}
+)
+
+type photo struct {
+	name  string
+	label int
+	img   image.Image
+}
+
+func loadPhotos() []photo {
+	var photos []photo
+	for label, dir := range dirs {
+		paths, err := filepath.Glob(filepath.Join(dir, "*.jpg"))
+		if err != nil || len(paths) == 0 {
+			log.Fatalf("no photos in %s", dir)
+		}
+		sort.Strings(paths)
+		for _, path := range paths {
+			f, err := os.Open(path)
+			if err != nil {
+				log.Fatal(err)
+			}
+			img, _, err := image.Decode(f)
+			f.Close()
+			if err != nil {
+				log.Fatalf("%s: %v", path, err)
+			}
+			photos = append(photos, photo{name: path, label: label, img: img})
+		}
+	}
+	return photos
+}
+
+type subImager interface {
+	SubImage(r image.Rectangle) image.Image
+}
+
+// crops expands one photo into n feature vectors: random crops (half to
+// nine-tenths of each dimension) with random hue/saturation/value jitter.
+// Crops that barely contain any crab-like pixels are re-drawn.
+func crops(r *rand.Rand, p photo, n int) [][]float64 {
+	sub, ok := p.img.(subImager)
+	if !ok {
+		log.Fatalf("%s: image type %T does not support SubImage", p.name, p.img)
+	}
+	b := p.img.Bounds()
+	var out [][]float64
+	for i := 0; i < n; i++ {
+		var vec [feature.Dim]float64
+		for attempt := 0; attempt < 8; attempt++ {
+			w := int(float64(b.Dx()) * (0.5 + r.Float64()*0.4))
+			h := int(float64(b.Dy()) * (0.5 + r.Float64()*0.4))
+			x := b.Min.X + r.Intn(b.Dx()-w+1)
+			y := b.Min.Y + r.Intn(b.Dy()-h+1)
+			var coverage float64
+			// hue is the signal, so it gets only a small jitter; saturation
+			// and value are mostly lighting, so they get wide jitters the
+			// model cannot build on
+			vec, coverage = feature.ExtractAugmented(
+				sub.SubImage(image.Rect(x, y, x+w, y+h)),
+				(r.Float64()*2-1)*6, // hue shift ±6°
+				0.6+r.Float64()*0.8, // saturation ×[0.6, 1.4]
+				0.6+r.Float64()*0.8, // value ×[0.6, 1.4]
+			)
+			if coverage >= 0.05 {
+				break
+			}
+		}
+		out = append(out, vec[:])
+	}
+	return out
+}
+
+// dataset builds the crop features of every photo except the ones whose
+// index is in skip (used by cross-validation).
+func dataset(r *rand.Rand, photos []photo, skip int) (x, y [][]float64) {
+	count := [classes]int{}
+	for i, p := range photos {
+		if i != skip {
+			count[p.label]++
+		}
+	}
+	for i, p := range photos {
+		if i == skip {
+			continue
+		}
+		onehot := make([]float64, classes)
+		onehot[p.label] = 1
+		for _, vec := range crops(r, p, cropsPerClass/count[p.label]) {
+			x = append(x, vec)
+			y = append(y, onehot)
+		}
+	}
+	return x, y
+}
 
 // dense is a fully connected layer with Adam optimizer state.
 // w is row-major [in][out].
@@ -176,59 +284,15 @@ func argmax(v []float64) int {
 	return best
 }
 
-func evaluate(l1, l2 *dense, x, y [][]float64) (loss, acc float64) {
-	var h [hidden]float64
-	var p [classes]float64
-	for n := range x {
-		forward(l1, l2, x[n], &h, &p)
-		loss -= math.Log(math.Max(p[argmax(y[n])], 1e-12))
-		if argmax(p[:]) == argmax(y[n]) {
-			acc++
-		}
-	}
-	return loss / float64(len(x)), acc / float64(len(x))
-}
-
-// dataset renders n synthetic crabs per species and extracts their features.
-func dataset(r *rand.Rand, perClass int) (x, y [][]float64) {
-	for species := 0; species < classes; species++ {
-		onehot := make([]float64, classes)
-		onehot[species] = 1
-		for i := 0; i < perClass; i++ {
-			f := feature.Extract(synth.Generate(r, species))
-			x = append(x, f[:])
-			y = append(y, onehot)
-		}
-	}
-	return x, y
-}
-
-func main() {
-	output := flag.String("o", "kani_model.tflite", "output model file")
-	seed := flag.Int64("seed", 1, "random seed")
-	flag.Parse()
-
-	r := rand.New(rand.NewSource(*seed))
-
-	started := time.Now()
-	trX, trY := dataset(r, trainPerClass)
-	teX, teY := dataset(r, testPerClass)
-	fmt.Printf("data: %d train / %d test synthetic crabs rendered in %v\n",
-		len(trX), len(teX), time.Since(started).Round(time.Millisecond))
-
-	l1 := newDense(inputs, hidden, r)
-	l2 := newDense(hidden, classes, r)
-	fmt.Printf("model: dense(%d->%d) tanh, dense(%d->%d) softmax, %d params\n",
-		inputs, hidden, hidden, classes,
-		len(l1.w)+len(l1.b)+len(l2.w)+len(l2.b))
-
+// train fits a fresh model on the given crop features.
+func train(r *rand.Rand, trX, trY [][]float64) (l1, l2 *dense) {
+	l1 = newDense(inputs, hidden, r)
+	l2 = newDense(hidden, classes, r)
 	idx := make([]int, len(trX))
 	for i := range idx {
 		idx[i] = i
 	}
 	g := newGrad()
-
-	started = time.Now()
 	t := 0
 	for epoch := 1; epoch <= epochs; epoch++ {
 		r.Shuffle(len(idx), func(i, j int) { idx[i], idx[j] = idx[j], idx[i] })
@@ -243,15 +307,62 @@ func main() {
 			l2.apply(g.w2, g.b2, t)
 			l1.apply(g.w1, g.b1, t)
 		}
-		if epoch%10 == 0 || epoch == epochs {
-			loss, acc := evaluate(l1, l2, trX, trY)
-			fmt.Printf("epoch %3d/%d - loss: %.4f - accuracy: %.4f\n", epoch, epochs, loss, acc)
-		}
 	}
-	fmt.Printf("training took %v\n", time.Since(started))
+	return l1, l2
+}
 
-	loss, acc := evaluate(l1, l2, teX, teY)
-	fmt.Printf("test  - loss: %.4f - accuracy: %.4f\n", loss, acc)
+// classify runs a whole photo through the model the same way inference does.
+func classify(l1, l2 *dense, img image.Image) (label int, prob float64) {
+	f := feature.Extract(img)
+	var h [hidden]float64
+	var p [classes]float64
+	forward(l1, l2, f[:], &h, &p)
+	label = argmax(p[:])
+	return label, p[label]
+}
+
+func main() {
+	output := flag.String("o", "kani_model.tflite", "output model file")
+	seed := flag.Int64("seed", 1, "random seed")
+	flag.Parse()
+
+	photos := loadPhotos()
+	count := [classes]int{}
+	for _, p := range photos {
+		count[p.label]++
+	}
+	fmt.Printf("data: %d photos (%s %d, %s %d), %d crops per class\n",
+		len(photos), labels[0], count[0], labels[1], count[1], cropsPerClass)
+	fmt.Printf("model: dense(%d->%d) tanh, dense(%d->%d) softmax, %d params\n",
+		inputs, hidden, hidden, classes,
+		inputs*hidden+hidden+hidden*classes+classes)
+
+	// leave-one-photo-out cross-validation
+	started := time.Now()
+	correct := 0
+	for k, p := range photos {
+		r := rand.New(rand.NewSource(*seed + int64(k)))
+		trX, trY := dataset(r, photos, k)
+		l1, l2 := train(r, trX, trY)
+		got, prob := classify(l1, l2, p.img)
+		mark := "ok"
+		if got == p.label {
+			correct++
+		} else {
+			mark = "NG"
+		}
+		fmt.Printf("cv %2d/%d %s %-25s -> %s (%.1f%%)\n",
+			k+1, len(photos), mark, p.name, labels[got], prob*100)
+	}
+	fmt.Printf("leave-one-photo-out: %d/%d correct (%v)\n",
+		correct, len(photos), time.Since(started).Round(time.Millisecond))
+
+	// final model on all photos
+	r := rand.New(rand.NewSource(*seed))
+	trX, trY := dataset(r, photos, -1)
+	started = time.Now()
+	l1, l2 := train(r, trX, trY)
+	fmt.Printf("final training on %d crops took %v\n", len(trX), time.Since(started).Round(time.Millisecond))
 
 	if err := os.WriteFile(*output, buildTFLite(l1, l2), 0644); err != nil {
 		log.Fatal(err)
