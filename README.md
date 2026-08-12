@@ -32,10 +32,10 @@ CNN over pixels, the pipeline runs a tiny MLP over color statistics:
 3. `main.go` proposes regions by hysteresis thresholding — a region must
    be seeded by vividly saturated warm pixels, then grows through duller
    ones — and classifies each region with the TensorFlow Lite
-   interpreter. A region is framed only when one species holds an
-   absolute majority of the probability mass; その他 regions and toss-ups
-   are dropped, and if nothing reaches a majority the best guess is
-   reported with a `?` instead of being silently discarded.
+   interpreter. A region is framed only when one species holds a clear
+   plurality (≥45%) of the probability mass; その他 regions and toss-ups
+   are dropped, and if nothing passes the bar the best guess is reported
+   with a `?` instead of being silently discarded.
 
 Training and inference share the same extraction code, so the model always
 sees features produced by the exact same code path.
@@ -63,8 +63,8 @@ wrote kani_model.tflite
 holds out an *entire photo* — a lighting setup, a background, a subject
 the model has never seen any variation of — and dull matsuba photos,
 washed-out aquarium benizuwai, gray wood and tanned faces genuinely
-overlap in color space. The per-region pipeline below, with its majority
-rule and その他 filtering, is what actually ships.
+overlap in color space. The per-region pipeline below, with its
+plurality rule and その他 filtering, is what actually ships.
 
 Classify photos (requires the TensorFlow Lite C library, see
 [go-tflite](https://github.com/mattn/go-tflite#requirements)):
@@ -109,7 +109,7 @@ This is a color model working from 22 photos, honestly labeled as such:
 * It assumes **raw** crabs. Boiled matsuba turns red as well and will read
   as benizuwai.
 * Tanned skin and matsuba shell genuinely overlap in this feature space.
-  The その他 class and the majority rule filter most faces (including
+  The その他 class and the plurality rule filter most faces (including
   every face in the photo that motivated them), but a face in crab-like
   lighting can still sneak through, and dull crab photos pay for the
   filter by landing in はっきりしません territory.

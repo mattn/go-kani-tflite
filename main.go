@@ -75,12 +75,15 @@ func classify(interpreter *tflite.Interpreter, img image.Image) (label int, prob
 }
 
 // judge classifies one region and sorts it into one of three buckets:
-// confident crab (one species holds an absolute majority), uncertain crab
-// (a species leads but without a majority), or not a crab.
+// confident crab (one species holds a clear plurality), uncertain crab
+// (a species leads but weakly), or not a crab. The 45% bar is tuned so
+// that dull brown crabs which split their probability with その他 still
+// pass, while every face region observed so far (≤40% for a species, or
+// その他-led) stays out.
 func judge(interpreter *tflite.Interpreter, img image.Image, rc image.Rectangle) (r result, confident bool) {
 	label, prob := classify(interpreter, img)
 	return result{rc: rc, label: label, prob: prob},
-		label != other && prob >= 0.5
+		label != other && prob >= 0.45
 }
 
 // a classified region of one photo
@@ -200,6 +203,7 @@ func main() {
 	modelPath := flag.String("model", "kani_model.tflite", "path to model file")
 	whole := flag.Bool("whole", false, "classify the whole image, no region detection")
 	box := flag.Bool("box", false, "also write <image>_box.jpg with detected regions framed (green = 松葉ガニ, blue = ベニズワイガニ)")
+	verbose := flag.Bool("v", false, "also list dropped regions (その他 and below-majority) with their probabilities")
 	flag.Parse()
 	if flag.NArg() == 0 {
 		fmt.Fprintln(os.Stderr, "usage: go-kani-tflite [-model kani_model.tflite] [-whole] [-box] image.jpg ...")
@@ -248,6 +252,10 @@ func main() {
 			skipped := 0
 			for _, rc := range rects {
 				r, confident := judge(interpreter, sub.SubImage(rc), rc)
+				if *verbose && !confident {
+					fmt.Printf("  dropped (%d,%d)-(%d,%d): %s (%.1f%%)\n",
+						rc.Min.X, rc.Min.Y, rc.Max.X, rc.Max.Y, names[r.label], r.prob*100)
+				}
 				switch {
 				case confident:
 					results = append(results, r)
