@@ -17,7 +17,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/mattn/go-tflite"
@@ -76,19 +75,22 @@ type result struct {
 	prob  float32
 }
 
-// digits5x7 is a tiny bitmap font (5x7, bit 4 = leftmost column) for the
-// region numbers drawn into -box output.
-var digits5x7 = [10][7]uint8{
-	{0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110},
-	{0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110},
-	{0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111},
-	{0b11111, 0b00010, 0b00100, 0b00010, 0b00001, 0b10001, 0b01110},
-	{0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010},
-	{0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110},
-	{0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110},
-	{0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000},
-	{0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110},
-	{0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100},
+// font5x7 is a tiny bitmap font (5x7, bit 4 = leftmost column) for the
+// region number and confidence drawn into -box output.
+var font5x7 = map[rune][7]uint8{
+	'0': {0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110},
+	'1': {0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110},
+	'2': {0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111},
+	'3': {0b11111, 0b00010, 0b00100, 0b00010, 0b00001, 0b10001, 0b01110},
+	'4': {0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010},
+	'5': {0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110},
+	'6': {0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110},
+	'7': {0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000},
+	'8': {0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110},
+	'9': {0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100},
+	'.': {0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00110, 0b00110},
+	'%': {0b11000, 0b11001, 0b00010, 0b00100, 0b01000, 0b10011, 0b00011},
+	' ': {},
 }
 
 func fillRect(img *image.RGBA, rc image.Rectangle, col color.RGBA) {
@@ -103,9 +105,9 @@ func drawFrame(img *image.RGBA, rc image.Rectangle, col color.RGBA, t int) {
 	fillRect(img, image.Rect(rc.Max.X-t, rc.Min.Y, rc.Max.X, rc.Max.Y), col)
 }
 
-func drawNumber(img *image.RGBA, x, y, scale, n int, fg color.RGBA) {
-	for _, ch := range strconv.Itoa(n) {
-		glyph := digits5x7[ch-'0']
+func drawString(img *image.RGBA, x, y, scale int, text string, fg color.RGBA) {
+	for _, ch := range text {
+		glyph := font5x7[ch]
 		for gy, row := range glyph {
 			for gx := 0; gx < 5; gx++ {
 				if row&(1<<(4-gx)) != 0 {
@@ -131,11 +133,11 @@ func writeBoxed(img image.Image, results []result, path string) error {
 		col := boxColors[r.label]
 		drawFrame(canvas, r.rc, col, t)
 		scale := max(2, t/2)
-		digits := len(strconv.Itoa(i + 1))
+		text := fmt.Sprintf("%d %.1f%%", i+1, r.prob*100)
 		badge := image.Rect(r.rc.Min.X, r.rc.Min.Y,
-			r.rc.Min.X+(6*digits+1)*scale+t, r.rc.Min.Y+9*scale+t)
+			r.rc.Min.X+(6*len(text)+1)*scale+t, r.rc.Min.Y+9*scale+t)
 		fillRect(canvas, badge, col)
-		drawNumber(canvas, r.rc.Min.X+t+scale/2, r.rc.Min.Y+t+scale/2, scale, i+1,
+		drawString(canvas, r.rc.Min.X+t+scale/2, r.rc.Min.Y+t+scale/2, scale, text,
 			color.RGBA{R: 255, G: 255, B: 255, A: 255})
 	}
 
