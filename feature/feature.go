@@ -99,36 +99,49 @@ func warmHue(h float64) (float64, bool) {
 	return w, w < hueSpan
 }
 
-// Segments finds connected regions of crab-like pixels (same criterion as
-// Extract) and returns their bounding rectangles in image coordinates,
-// largest first. Regions smaller than 1% of the sampled grid are dropped.
-// Crabs that touch each other in the frame merge into one region — this
-// separates individuals only when they are placed apart.
+// Segments finds regions that plausibly are crabs and returns their
+// bounding rectangles in image coordinates, largest first.
+//
+// It uses hysteresis thresholding: a region must be seeded by vividly
+// saturated warm pixels (a crab body) and then grows through moderately
+// saturated warm pixels (shaded shell, joints). Merely warm, weakly
+// saturated areas — skin, beige walls, wooden floors — cannot seed a
+// region of their own; at most they attach to a real crab they touch.
+// Regions smaller than 1% of the sampled grid are dropped, and an image
+// with no vivid seeds at all yields no regions (the caller falls back to
+// whole-image classification). Crabs that touch each other in the frame
+// still merge into one region.
 func Segments(img image.Image) []image.Rectangle {
+	const (
+		seedSat = 0.50
+		growSat = 0.30
+	)
 	bounds := img.Bounds()
 	stepX := max(1, bounds.Dx()/256)
 	stepY := max(1, bounds.Dy()/256)
 	gw := (bounds.Dx() + stepX - 1) / stepX
 	gh := (bounds.Dy() + stepY - 1) / stepY
 
-	mask := make([]bool, gw*gh)
+	mask := make([]bool, gw*gh) // growable
+	seed := make([]bool, gw*gh)
 	for gy := 0; gy < gh; gy++ {
 		for gx := 0; gx < gw; gx++ {
 			pr, pg, pb, _ := img.At(bounds.Min.X+gx*stepX, bounds.Min.Y+gy*stepY).RGBA()
 			h, s, v := RGBToHSV(float64(pr)/65535, float64(pg)/65535, float64(pb)/65535)
-			if _, warm := warmHue(h); warm && s >= 0.2 && v >= 0.15 {
-				mask[gy*gw+gx] = true
+			if _, warm := warmHue(h); warm && v >= 0.15 {
+				mask[gy*gw+gx] = s >= growSat
+				seed[gy*gw+gx] = s >= seedSat
 			}
 		}
 	}
 
-	// label 8-connected components with a BFS flood fill
+	// flood-fill 8-connected components, but only ones containing a seed
 	type blob struct{ minX, minY, maxX, maxY, area int }
 	var blobs []blob
 	seen := make([]bool, gw*gh)
 	var queue []int
 	for start := range mask {
-		if !mask[start] || seen[start] {
+		if !seed[start] || seen[start] {
 			continue
 		}
 		b := blob{minX: gw, minY: gh, maxX: -1, maxY: -1}
@@ -159,7 +172,7 @@ func Segments(img image.Image) []image.Rectangle {
 	}
 
 	sort.Slice(blobs, func(i, j int) bool { return blobs[i].area > blobs[j].area })
-	minArea := gw * gh / 100
+	minArea := gw * gh * 3 / 200 // 1.5% of the frame
 	var rects []image.Rectangle
 	for _, b := range blobs {
 		if b.area < minArea {

@@ -33,7 +33,7 @@ import (
 const (
 	inputs  = feature.Dim
 	hidden  = 16
-	classes = 2
+	classes = 3
 
 	cropsPerClass = 320 // random crops per class, split across its photos
 	epochs        = 300
@@ -46,9 +46,12 @@ const (
 	epsilon = 1e-7
 )
 
+// The third class exists so that warm-colored regions that are not crabs —
+// faces, hands, cardboard, wood — have somewhere to go other than being
+// forced into one of the two species.
 var (
-	labels = [classes]string{"松葉ガニ", "ベニズワイガニ"}
-	dirs   = [classes]string{"data/matsuba", "data/benizuwai"}
+	labels = [classes]string{"松葉ガニ", "ベニズワイガニ", "その他"}
+	dirs   = [classes]string{"data/matsuba", "data/benizuwai", "data/other"}
 )
 
 type photo struct {

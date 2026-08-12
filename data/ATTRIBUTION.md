@@ -24,3 +24,25 @@ text and author information.
 | kasumi.jpg | [Kasumi Red Snow Crab (26277743484)](https://commons.wikimedia.org/wiki/File:Kasumi_Red_Snow_Crab_(26277743484).jpg) | Nishimuraya Kinosaki Onsen | CC BY 2.0 |
 | marinepia.jpg | [Chionoecetes japonicus Marinepia](https://commons.wikimedia.org/wiki/File:Chionoecetes_japonicus_Marinepia.jpg) | Totti | CC BY-SA 4.0 |
 | teradomari.jpg | [Red Snow Crabs - Teradomari Fish Market Street](https://commons.wikimedia.org/wiki/File:Red_Snow_Crabs_-_Teradomari_Fish_Market_Street.jpg) | ひでわく | CC BY-SA 2.1 JP |
+
+## data/other (その他 — not-a-crab negatives)
+
+| file | source | author | license |
+|------|--------|--------|---------|
+| cardboard.jpg | [Cardboard box](https://commons.wikimedia.org/wiki/File:Cardboard_box.jpg) | MrBeastRapper | CC BY-SA 4.0 |
+| face_abe.jpg | [Shinzō Abe 20120501](https://commons.wikimedia.org/wiki/File:Shinz%C5%8D_Abe_20120501.jpg) | 内閣官房内閣広報室 | CC BY 4.0 |
+| face_kishida.jpg | [Fumio Kishida 20211005](https://commons.wikimedia.org/wiki/File:Fumio_Kishida_20211005.jpg) | 内閣官房内閣広報室 | CC BY 4.0 |
+| face_kondh.jpg | [Kutia kondh woman 3](https://commons.wikimedia.org/wiki/File:Kutia_kondh_woman_3.jpg) | PICQ | CC BY-SA 4.0 |
+| face_laotian.jpg | [Laotian laughing man with hat](https://commons.wikimedia.org/wiki/File:Laotian_laughing_man_with_hat.jpg) | Basile Morin | CC BY-SA 4.0 |
+| face_smirking.jpg | [Smirking man](https://commons.wikimedia.org/wiki/File:Smirking_man.jpg) | AliveFreeHappy | CC BY-SA 4.0 |
+| face_suga.jpg | [Yoshihide Suga 20200924](https://commons.wikimedia.org/wiki/File:Yoshihide_Suga_20200924.jpg) | 内閣官房内閣広報室 | CC BY 4.0 |
+| hand_my.jpg | [Myhand](https://commons.wikimedia.org/wiki/File:Myhand.jpg) | (unknown) | CC BY-SA 3.0 |
+| hand_palm.jpg | [Open Palm of the Left Hand, Fingers](https://commons.wikimedia.org/wiki/File:Open_Palm_of_the_Left_Hand,_Fingers.jpg) | Eyefive45 | CC BY-SA 4.0 |
+| wood_table.jpg | [Wood table](https://commons.wikimedia.org/wiki/File:Wood_table.jpg) | T mab26 | CC BY 4.0 |
+| wood_texture.jpg | [Old wood texture](https://commons.wikimedia.org/wiki/File:Old_wood_texture_.jpg) | Mr_brost | CC BY-SA 3.0 |
+
+## Font
+
+The 8x8 Japanese glyphs embedded in `fontjp.go` for the `-box` badges come
+from [美咲フォント (misaki font)](https://littlelimit.net/misaki.htm) by
+門真なむ, which is free to use, modify and redistribute.

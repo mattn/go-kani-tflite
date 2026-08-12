@@ -24,13 +24,19 @@ import (
 	"github.com/mattn/go-kani-tflite/feature"
 )
 
-var names = [2]string{"松葉ガニ", "ベニズワイガニ"}
+// The model has three classes: the two species, and その他 for warm-colored
+// regions that are not crabs at all (faces, hands, cardboard, wood). その他
+// regions are counted but never framed.
+var names = [3]string{"松葉ガニ", "ベニズワイガニ", "その他"}
+
+const other = 2
 
 // box colors per species: green = 松葉ガニ, blue = ベニズワイガニ (both
 // chosen to contrast with the warm colors of any crab photo)
-var boxColors = [2]color.RGBA{
+var boxColors = [3]color.RGBA{
 	{R: 0, G: 190, B: 90, A: 255},
 	{R: 40, G: 120, B: 255, A: 255},
+	{}, // その他 is never drawn
 }
 
 func argmax(v []float32) int {
@@ -66,6 +72,15 @@ func classify(interpreter *tflite.Interpreter, img image.Image) (label int, prob
 	p := interpreter.GetOutputTensor(0).Float32s()
 	label = argmax(p)
 	return label, p[label]
+}
+
+// judge classifies one region and sorts it into one of three buckets:
+// confident crab (one species holds an absolute majority), uncertain crab
+// (a species leads but without a majority), or not a crab.
+func judge(interpreter *tflite.Interpreter, img image.Image, rc image.Rectangle) (r result, confident bool) {
+	label, prob := classify(interpreter, img)
+	return result{rc: rc, label: label, prob: prob},
+		label != other && prob >= 0.5
 }
 
 // a classified region of one photo
@@ -105,15 +120,43 @@ func drawFrame(img *image.RGBA, rc image.Rectangle, col color.RGBA, t int) {
 	fillRect(img, image.Rect(rc.Max.X-t, rc.Min.Y, rc.Max.X, rc.Max.Y), col)
 }
 
+// textWidth returns the pixel width of text as drawString renders it:
+// 8x8 Japanese glyphs advance 9 columns, 5x7 ASCII glyphs advance 6.
+func textWidth(text string, scale int) int {
+	w := 0
+	for _, ch := range text {
+		if _, ok := fontJP8x8[ch]; ok {
+			w += 9 * scale
+		} else {
+			w += 6 * scale
+		}
+	}
+	return w
+}
+
 func drawString(img *image.RGBA, x, y, scale int, text string, fg color.RGBA) {
 	for _, ch := range text {
+		if glyph, ok := fontJP8x8[ch]; ok {
+			for gy, row := range glyph {
+				for gx := 0; gx < 8; gx++ {
+					if row&(0x80>>gx) != 0 {
+						fillRect(img, image.Rect(
+							x+gx*scale, y+gy*scale,
+							x+(gx+1)*scale, y+(gy+1)*scale), fg)
+					}
+				}
+			}
+			x += 9 * scale
+			continue
+		}
 		glyph := font5x7[ch]
 		for gy, row := range glyph {
 			for gx := 0; gx < 5; gx++ {
 				if row&(1<<(4-gx)) != 0 {
+					// +scale aligns the 7-row digits with the 8-row kana
 					fillRect(img, image.Rect(
-						x+gx*scale, y+gy*scale,
-						x+(gx+1)*scale, y+(gy+1)*scale), fg)
+						x+gx*scale, y+(gy+1)*scale,
+						x+(gx+1)*scale, y+(gy+2)*scale), fg)
 				}
 			}
 		}
@@ -133,9 +176,9 @@ func writeBoxed(img image.Image, results []result, path string) error {
 		col := boxColors[r.label]
 		drawFrame(canvas, r.rc, col, t)
 		scale := max(2, t/2)
-		text := fmt.Sprintf("%d %.1f%%", i+1, r.prob*100)
+		text := fmt.Sprintf("%d %.1f%% %s", i+1, r.prob*100, names[r.label])
 		badge := image.Rect(r.rc.Min.X, r.rc.Min.Y,
-			r.rc.Min.X+(6*len(text)+1)*scale+t, r.rc.Min.Y+9*scale+t)
+			r.rc.Min.X+textWidth(text, scale)+scale+2*t, r.rc.Min.Y+10*scale+t)
 		fillRect(canvas, badge, col)
 		drawString(canvas, r.rc.Min.X+t+scale/2, r.rc.Min.Y+t+scale/2, scale, text,
 			color.RGBA{R: 255, G: 255, B: 255, A: 255})
@@ -189,21 +232,54 @@ func main() {
 		})
 		rects := feature.Segments(img)
 		var results []result
-		if *whole || !ok || len(rects) <= 1 {
-			label, prob := classify(interpreter, img)
-			fmt.Printf("%s: %s (%.1f%%)\n", path, names[label], prob*100)
-			rc := img.Bounds()
-			if !*whole && len(rects) == 1 {
-				rc = rects[0]
+		if *whole || !ok || len(rects) == 0 {
+			r, confident := judge(interpreter, img, img.Bounds())
+			switch {
+			case confident:
+				fmt.Printf("%s: %s (%.1f%%)\n", path, names[r.label], r.prob*100)
+				results = append(results, r)
+			case r.label == other:
+				fmt.Printf("%s: カニは見つかりませんでした\n", path)
+			default:
+				fmt.Printf("%s: はっきりしません — %s? (%.1f%%)\n", path, names[r.label], r.prob*100)
 			}
-			results = append(results, result{rc: rc, label: label, prob: prob})
 		} else {
-			fmt.Printf("%s: %d regions\n", path, len(rects))
-			for i, rc := range rects {
-				label, prob := classify(interpreter, sub.SubImage(rc))
-				fmt.Printf("  [%d] (%d,%d)-(%d,%d): %s (%.1f%%)\n",
-					i+1, rc.Min.X, rc.Min.Y, rc.Max.X, rc.Max.Y, names[label], prob*100)
-				results = append(results, result{rc: rc, label: label, prob: prob})
+			var uncertain []result
+			skipped := 0
+			for _, rc := range rects {
+				r, confident := judge(interpreter, sub.SubImage(rc), rc)
+				switch {
+				case confident:
+					results = append(results, r)
+				case r.label == other:
+					skipped++
+				default:
+					uncertain = append(uncertain, r)
+				}
+			}
+			if len(results) == 0 && len(uncertain) > 0 {
+				// no region reached a majority: report the best guess
+				// honestly as a guess instead of pretending there is no crab
+				best := uncertain[0]
+				for _, r := range uncertain[1:] {
+					if r.prob > best.prob {
+						best = r
+					}
+				}
+				fmt.Printf("%s: はっきりしません — %s? (%.1f%%)\n", path, names[best.label], best.prob*100)
+			} else if len(results) == 0 {
+				fmt.Printf("%s: カニは見つかりませんでした (その他 %d 領域)\n", path, skipped)
+			} else {
+				fmt.Printf("%s: %d regions", path, len(results))
+				if n := skipped + len(uncertain); n > 0 {
+					fmt.Printf(" (その他・不確か %d 領域を除外)", n)
+				}
+				fmt.Println()
+				for i, r := range results {
+					fmt.Printf("  [%d] (%d,%d)-(%d,%d): %s (%.1f%%)\n",
+						i+1, r.rc.Min.X, r.rc.Min.Y, r.rc.Max.X, r.rc.Max.Y,
+						names[r.label], r.prob*100)
+				}
 			}
 		}
 		if *box {
