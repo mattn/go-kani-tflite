@@ -72,6 +72,16 @@ mixed.jpg: 2 regions
   [2] (0,0)-(480,358): 松葉ガニ (83.1%)
 ```
 
+`-box` additionally writes `<image>_box.jpg` with every region framed in
+its species color — green for 松葉ガニ, blue for ベニズワイガニ — and
+tagged with its region number:
+
+```
+$ go run . -box mixed.jpg
+...
+wrote mixed_box.jpg
+```
+
 ## Limitations
 
 This is a color model working from 11 photos, honestly labeled as such:
