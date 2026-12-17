@@ -1,5 +1,11 @@
 # go-kani-tflite
 
+> **This repository is archived.** TensorFlow Lite has been succeeded by
+> LiteRT, and this project now lives on as
+> [go-kani-litert](https://github.com/mattn/go-kani-litert), which runs the
+> same model with [go-litert](https://github.com/mattn/go-litert) and
+> builds without cgo.
+
 Classify 松葉ガニ (matsuba, male snow crab) vs ベニズワイガニ (benizuwai,
 red snow crab) from photos with a neural network, in Go only.
 
